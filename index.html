@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <title>Pixel Sprite Pipeline (64x64 + 32x32)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #1e1a18; color: #f5efe6; margin: 0; padding: 20px; }
+    .container { max-width: 1120px; margin: 0 auto; display: grid; grid-template-columns: 360px 1fr; gap: 20px; }
+    .card { background: #2b2420; border: 1px solid #4a3c35; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    h1 { margin: 0 0 16px 0; font-size: 20px; color: #f5c16c; }
+    h2 { margin: 0 0 10px 0; font-size: 14px; color: #ffd993; border-bottom: 1px solid #4a3c35; padding-bottom: 6px; }
+    label { display: block; font-size: 12px; color: #d6c8bc; margin: 10px 0 4px; }
+    input, select, textarea, button { width: 100%; box-sizing: border-box; border-radius: 6px; border: 1px solid #594a42; background: #181412; color: #fff; padding: 8px; font-size: 13px; }
+    input[type="range"] { padding: 0; accent-color: #d9822b; }
+    input[type="checkbox"] { width: auto; }
+    button { background: #d9822b; border: none; font-weight: bold; cursor: pointer; margin-top: 12px; }
+    button:hover { background: #eb933b; }
+    button.secondary { background: #4a3c35; margin-top: 0; }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .drop-zone { border: 2px dashed #6b584d; border-radius: 8px; padding: 18px; text-align: center; cursor: pointer; background: #1f1a17; font-size: 13px; color: #d6c8bc; }
+    .drop-zone.dragover { border-color: #f5c16c; background: #332922; }
+    .preview-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 14px; }
+    .sprite-box { border-radius: 8px; padding: 10px; text-align: center; border: 1px solid #4a3c35; }
+    .imgs { display: flex; justify-content: center; align-items: flex-end; gap: 8px; min-height: 76px; }
+    .imgs img { image-rendering: pixelated; }
+    .img64 { width: 64px; height: 64px; border: 1px dashed rgba(255,255,255,0.2); }
+    .img32 { width: 32px; height: 32px; border: 1px dashed rgba(255,255,255,0.2); }
+    .sprite-box span { display: block; font-size: 11px; color: #e8dccf; margin-top: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bg-grass { background: #3b6e28; }
+    .bg-lava { background: #a82000; }
+    .bg-water { background: #1e4d6b; }
+    .bg-dark { background: #1a1a1a; }
+    .bobbing { animation: bob 0.85s ease-in-out infinite alternate; transform-origin: center bottom; }
+    @keyframes bob {
+      0% { transform: translateY(0px) scaleY(1); }
+      100% { transform: translateY(-4px) scaleY(1.05); }
+    }
+    .status { font-size: 12px; color: #f5c16c; margin-top: 8px; }
+    .val-badge { float: right; color: #f5c16c; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1>Pixel Sprite Pipeline (64x64 + Thumb 32x32)</h1>
+  <div class="container">
+    <div>
+      <div class="card">
+        <h2>1. Upload Gambar (Batch)</h2>
+        <div class="drop-zone" id="dropZone">
+          Klik atau tarik gambar ke sini<br/>(PNG transparan / JPG / WEBP)
+          <input type="file" id="fileInput" accept="image/*" multiple style="display:none;" />
+        </div>
+        <div class="status" id="fileStatus">Belum ada gambar.</div>
+      </div>
+
+      <div class="card">
+        <h2>2. Parameter 9 Langkah</h2>
+        <label>Footprint Tier (scale × 64px) <span class="val-badge" id="fpVal">0.75 (48px)</span></label>
+        <input type="range" id="footprint" min="0.30" max="0.94" step="0.02" value="0.75"
+               oninput="document.getElementById('fpVal').innerText=`${this.value} (${Math.round(64*this.value)}px)`"
+               onchange="updatePreview()" />
+
+        <div class="row">
+          <div>
+            <label>Anchor Kanvas 64×64</label>
+            <select id="anchor" onchange="updatePreview()">
+              <option value="bottom-center" selected>bottom-center (Darat)</option>
+              <option value="center">center (Terbang)</option>
+            </select>
+          </div>
+          <div>
+            <label>Outline (1px)</label>
+            <input type="color" id="outlineHex" value="#1a1a1a" onchange="updatePreview()" />
+          </div>
+        </div>
+
+        <label>Jumlah Warna Quantize (dither=NONE) <span class="val-badge" id="colVal">24</span></label>
+        <input type="range" id="numColors" min="4" max="64" value="24"
+               oninput="document.getElementById('colVal').innerText=this.value" onchange="updatePreview()" />
+
+        <label>Alpha Threshold (64–80 untuk antena tipis) <span class="val-badge" id="alphaThVal">128</span></label>
+        <input type="range" id="alphaThreshold" min="32" max="200" value="128"
+               oninput="document.getElementById('alphaThVal').innerText=this.value" onchange="updatePreview()" />
+
+        <div class="row">
+          <div>
+            <label>Warna BG (Fallback)</label>
+            <input type="color" id="bgHex" value="#ffffff" onchange="updatePreview()" />
+          </div>
+          <div>
+            <label>Toleransi BG</label>
+            <input type="number" id="tolerance" value="40" min="5" max="150" onchange="updatePreview()" />
+          </div>
+        </div>
+
+        <div style="margin-top:10px; display:flex; flex-direction:column; gap:6px; font-size:12px;">
+          <div style="display:flex; gap:12px;">
+            <label style="margin:0;"><input type="checkbox" id="useDespeckle" checked onchange="updatePreview()" /> Despeckle</label>
+            <label style="margin:0;"><input type="checkbox" id="usePaletteSnap" checked onchange="updatePreview()" /> Snap Palette 64</label>
+          </div>
+          <label style="margin:0;"><input type="checkbox" id="keepLargestOnly" onchange="toggleDespeckleSlider(); updatePreview()" /> Keep Largest Component Only (hapus pulau melayang)</label>
+        </div>
+
+        <div id="despeckleSliderWrap">
+          <label>Batas Despeckle (hapus ≤ N px) <span class="val-badge" id="dsPxVal">2 px</span></label>
+          <input type="range" id="despeckleMaxPx" min="1" max="30" value="2"
+                 oninput="document.getElementById('dsPxVal').innerText=`${this.value} px`" onchange="updatePreview()" />
+        </div>
+
+        <label style="margin-top:14px;">Threshold Remap Override <span class="val-badge" id="ovThVal">60</span></label>
+        <input type="range" id="overrideThreshold" min="15" max="150" value="60"
+               oninput="document.getElementById('ovThVal').innerText=this.value" onchange="updatePreview()" />
+
+        <label>Palette Override (JSON per spesies)</label>
+        <textarea id="overrideJson" rows="6" onchange="updatePreview()" style="font-family:monospace; font-size:11px;">{
+  "kumbang-emas": {
+    "tan_shell": ["#d4af37", "#6b8e23"],
+    "cream_pronotum": ["#f0d060"]
+  }
+}</textarea>
+
+        <button onclick="exportZip()">Download ZIP (64x64 + Thumb 32x32)</button>
+      </div>
+    </div>
+
+    <div>
+      <div class="card">
+        <h2>Live Preview (64x64 & 32x32 BOX)</h2>
+        <div class="row">
+          <select id="mockBg" onchange="updateMockBg()">
+            <option value="bg-grass">Latar: Rumput</option>
+            <option value="bg-lava">Latar: Lava</option>
+            <option value="bg-water">Latar: Air</option>
+            <option value="bg-dark">Latar: Gelap</option>
+          </select>
+          <button class="secondary" onclick="toggleBob()">Toggle Animasi Goyang</button>
+        </div>
+        <div class="preview-grid" id="previewGrid"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let selectedFiles = [];
+    let bobActive = true;
+    const dropZone = document.getElementById('dropZone');
+    const fileInput = document.getElementById('fileInput');
+
+    dropZone.onclick = () => fileInput.click();
+    dropZone.ondragover = (e) => { e.preventDefault(); dropZone.classList.add('dragover'); };
+    dropZone.ondragleave = () => dropZone.classList.remove('dragover');
+    dropZone.ondrop = (e) => { e.preventDefault(); dropZone.classList.remove('dragover'); handleFiles(e.dataTransfer.files); };
+    fileInput.onchange = (e) => handleFiles(e.target.files);
+
+    function toggleDespeckleSlider() {
+      const keep = document.getElementById('keepLargestOnly').checked;
+      document.getElementById('despeckleSliderWrap').style.opacity = keep ? '0.4' : '1';
+      document.getElementById('despeckleMaxPx').disabled = keep;
+    }
+
+    function handleFiles(fileList) {
+      selectedFiles = Array.from(fileList);
+      document.getElementById('fileStatus').innerText = `${selectedFiles.length} gambar siap diproses.`;
+      updatePreview();
+    }
+
+    function buildFormData() {
+      const fd = new FormData();
+      selectedFiles.forEach(f => fd.append('files', f));
+      fd.append('footprint_tier', document.getElementById('footprint').value);
+      fd.append('num_colors', document.getElementById('numColors').value);
+      fd.append('alpha_threshold', document.getElementById('alphaThreshold').value);
+      fd.append('outline_hex', document.getElementById('outlineHex').value);
+      fd.append('use_despeckle', document.getElementById('useDespeckle').checked);
+      fd.append('despeckle_max_px', document.getElementById('despeckleMaxPx').value);
+      fd.append('keep_largest_only', document.getElementById('keepLargestOnly').checked);
+      fd.append('use_palette_snap', document.getElementById('usePaletteSnap').checked);
+      fd.append('anchor', document.getElementById('anchor').value);
+      fd.append('bg_hex', document.getElementById('bgHex').value);
+      fd.append('tolerance', document.getElementById('tolerance').value);
+      fd.append('override_threshold', document.getElementById('overrideThreshold').value);
+      fd.append('override_json', document.getElementById('overrideJson').value);
+      return fd;
+    }
+
+    async function updatePreview() {
+      const statusEl = document.getElementById('fileStatus');
+      if (selectedFiles.length === 0) return;
+      statusEl.innerText = `Memproses ${selectedFiles.length} gambar...`;
+      try {
+        const res = await fetch('/api/preview_batch', { method: 'POST', body: buildFormData() });
+        if (!res.ok) {
+          const errText = await res.text();
+          statusEl.innerText = `Gagal (${res.status}): ${errText.slice(0, 120)}`;
+          return;
+        }
+        const data = await res.json();
+        const grid = document.getElementById('previewGrid');
+        const bgClass = document.getElementById('mockBg').value;
+        grid.innerHTML = '';
+
+        data.items.forEach(item => {
+          const box = document.createElement('div');
+          box.className = `sprite-box ${bgClass}`;
+          if (item.img64) {
+            const wrap = document.createElement('div');
+            wrap.className = 'imgs';
+            const i64 = document.createElement('img');
+            i64.src = item.img64;
+            i64.className = 'img64' + (bobActive ? ' bobbing' : '');
+            i64.title = '64x64';
+            const i32 = document.createElement('img');
+            i32.src = item.img32;
+            i32.className = 'img32' + (bobActive ? ' bobbing' : '');
+            i32.title = '32x32 BOX';
+            wrap.appendChild(i64);
+            wrap.appendChild(i32);
+            box.appendChild(wrap);
+          }
+          const lbl = document.createElement('span');
+          lbl.innerText = item.name || item.error;
+          box.appendChild(lbl);
+          grid.appendChild(box);
+        });
+        statusEl.innerText = `Selesai! ${data.items.length} sprite ditampilkan.`;
+      } catch (err) {
+        statusEl.innerText = `Error koneksi: ${err.message}`;
+      }
+    }
+
+    function updateMockBg() {
+      const bgClass = document.getElementById('mockBg').value;
+      document.querySelectorAll('.sprite-box').forEach(el => el.className = `sprite-box ${bgClass}`);
+    }
+
+    function toggleBob() {
+      bobActive = !bobActive;
+      document.querySelectorAll('.imgs img').forEach(img => img.classList.toggle('bobbing', bobActive));
+    }
+
+    async function exportZip() {
+      if (selectedFiles.length === 0) return alert('Upload minimal 1 gambar dulu!');
+      const res = await fetch('/api/export_zip', { method: 'POST', body: buildFormData() });
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'pixel_sprites_64_and_32.zip';
+      a.click();
+    }
+  </script>
+</body>
+</html>
